@@ -8,7 +8,7 @@
   :root{
     --bg:#0f1115; --panel:#1a1d24; --card:#22262f; --line:#333845;
     --txt:#e8eaef; --sub:#9aa1ae; --accent:#4f8cff; --danger:#ff5c5c;
-    --radius:12px;
+    --radius:12px; --gap:12px;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:var(--bg);color:var(--txt);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;min-height:100vh}
@@ -27,21 +27,18 @@
   .seg button.on{background:var(--accent);color:#fff}
   .tip{width:100%;font-size:12px;color:var(--sub)}
   #msg{width:100%;font-size:12px;color:var(--sub);min-height:16px}
-  /* ===== 网格 ===== */
-  .grid{display:grid;gap:12px;padding:16px}
-  .grid.cols-2{grid-template-columns:repeat(2,1fr)}
-  .grid.cols-3{grid-template-columns:repeat(3,1fr)}
-  .grid.cols-4{grid-template-columns:repeat(4,1fr)}
-  @media (max-width:1100px){.grid.cols-4{grid-template-columns:repeat(2,1fr)}.grid.cols-3{grid-template-columns:repeat(2,1fr)}}
-  @media (max-width:640px){.grid.cols-2,.grid.cols-3,.grid.cols-4{grid-template-columns:1fr}}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
-  .card-head{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
-  .card-title{flex:1;font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .card-head button{padding:5px 8px;font-size:12px;border-radius:6px}
+  /* ===== 画布 ===== */
+  #board{position:relative;min-height:75vh;padding:var(--gap)}
+  .card{position:absolute;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;box-shadow:0 4px 16px rgba(0,0,0,.35)}
+  .card-head{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);cursor:move;user-select:none;touch-action:none}
+  .card-title{flex:1;font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+  .card-head button{padding:5px 8px;font-size:12px;border-radius:6px;cursor:pointer}
   .card-head button.del:hover{border-color:var(--danger);color:var(--danger)}
-  .card-body{position:relative;width:100%;aspect-ratio:9/16;background:#000}
+  .card-head input.note{flex:1;background:var(--bg);border:1px solid var(--accent);color:var(--txt);border-radius:6px;padding:4px 8px;font-size:12px;outline:none}
+  .card-body{position:relative;flex:1;background:#000;min-height:0}
   .card-body iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
-  .empty{grid-column:1/-1;text-align:center;color:var(--sub);padding:60px 16px;font-size:14px;line-height:1.9}
+  .resize-handle{position:absolute;right:0;bottom:0;width:20px;height:20px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 50%,var(--line) 50%)}
+  .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--sub);font-size:14px;line-height:1.9;text-align:center;padding:16px}
 </style>
 </head>
 <body>
@@ -58,19 +55,21 @@
     <button data-cols="4">4 列</button>
   </div>
   <button id="muteAllBtn">全部静音</button>
+  <button id="resetBtn">复位布局</button>
   <button id="shareBtn">复制分享链接</button>
-  <div class="tip">仅观看，不互动；列表自动保存在本机，分享链接会带上当前直播间清单。</div>
+  <div class="tip">拖动标题栏移动画面，拖右下角手柄调整大小；点标题可改备注名。仅观看不互动。跨域直播间只能切换静音，音量大小由对方播放器决定，网页无法穿透调节。</div>
   <div id="msg"></div>
 </div>
 
-<div class="grid cols-3" id="grid"></div>
+<div id="board"></div>
 
 <script>
 (function(){
-  const STORAGE_KEY = 'multi_live_rooms_v1';
-  const grid = document.getElementById('grid');
+  const STORAGE_KEY = 'multi_live_rooms_v2';
+  const board = document.getElementById('board');
   const input = document.getElementById('urlInput');
   const msg = document.getElementById('msg');
+  const GAP = 12;
 
   let rooms = [];
   let cols = 3;
@@ -80,161 +79,230 @@
     msg.textContent = text;
     msg.style.color = isErr ? 'var(--danger)' : 'var(--sub)';
   }
-  function cleanTrailing(u){
-    return u.replace(/[，。、）】」"'！!？?；;：]+$/,'');
-  }
-  // 从整段分享口令/文本中提取所有候选直播间链接
+  function cleanTrailing(u){ return u.replace(/[，。、）】」"'！!？?；;：]+$/,''); }
   function extractUrls(text){
-    const out = [];
-    const t = (text||'').trim();
-    if(!t) return out;
-    const reProto = /https?:\/\/[^\s，。、）】」"'！!？?；;：]+/gi;
-    let m;
-    while((m = reProto.exec(t))){ out.push(cleanTrailing(m[0])); }
-    const reBare = /(?:live|www|v)\.douyin\.com\/[^\s，。、）】」"'！!？?；;：]+/gi;
-    while((m = reBare.exec(t))){ out.push('https://' + cleanTrailing(m[0])); }
+    const out = []; const t=(text||'').trim(); if(!t) return out;
+    const reProto=/https?:\/\/[^\s，。、）】」"'！!？?；;：]+/gi; let m;
+    while((m=reProto.exec(t))){ out.push(cleanTrailing(m[0])); }
+    const reBare=/(?:live|www|v)\.douyin\.com\/[^\s，。、）】」"'！!？?；;：]+/gi;
+    while((m=reBare.exec(t))){ out.push('https://'+cleanTrailing(m[0])); }
     return out.filter(Boolean);
   }
   function isValidUrl(u){
     try{
-      const a = new URL(u);
-      if(!a.hostname || !a.hostname.includes('.')) return false;
+      const a=new URL(u);
+      if(!a.hostname||!a.hostname.includes('.')) return false;
       if(/[\s一-龥]/.test(a.hostname)) return false;
       return true;
     }catch(e){ return false; }
   }
-  function titleOf(url){
+  function titleOf(room){
+    if(room.note && room.note.trim()) return room.note.trim();
     try{
-      const a = new URL(url);
-      const seg = a.pathname.replace(/^\/+/,'').slice(0,18);
-      return a.hostname + (seg ? ' / ' + seg : '');
-    }catch(e){ return url.slice(0,24); }
+      const a=new URL(room.url);
+      const seg=a.pathname.replace(/^\/+/,'').slice(0,18);
+      return a.hostname + (seg?' / '+seg:'');
+    }catch(e){ return room.url.slice(0,24); }
   }
-  function encodeRooms(){
-    return btoa(unescape(encodeURIComponent(JSON.stringify(rooms))));
-  }
-  function decodeRooms(str){
-    try{ return JSON.parse(decodeURIComponent(escape(atob(str)))); }
-    catch(e){ return null; }
-  }
+  function encodeRooms(){ return btoa(unescape(encodeURIComponent(JSON.stringify(rooms)))); }
+  function decodeRooms(str){ try{ return JSON.parse(decodeURIComponent(escape(atob(str)))); }catch(e){ return null; } }
   function persist(){
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rooms));
-    const hash = '#r=' + encodeRooms();
-    history.replaceState(null,'', location.pathname + location.search + hash);
+    history.replaceState(null,'', location.pathname + location.search + '#r=' + encodeRooms());
+  }
+
+  /* ---------- 布局 ---------- */
+  function gridLayout(force){
+    const W = board.clientWidth || 1200;
+    const cw = (W - GAP*(cols-1))/cols;
+    const ch = Math.max(180, cw*1.2);
+    rooms.forEach((r,i)=>{
+      if(force || !r.w){
+        const col=i%cols, row=Math.floor(i/cols);
+        r.x=col*(cw+GAP); r.y=row*(ch+GAP); r.w=cw; r.h=ch;
+      }
+    });
+  }
+  function applyLayout(card, r){
+    card.style.left = r.x+'px'; card.style.top = r.y+'px';
+    card.style.width = r.w+'px'; card.style.height = r.h+'px';
   }
 
   /* ---------- 渲染 ---------- */
   function render(){
-    grid.className = 'grid cols-' + cols;
-    grid.innerHTML = '';
+    board.innerHTML = '';
     if(rooms.length === 0){
-      grid.innerHTML = '<div class="empty">还没有直播间<br>在上方粘贴直播链接或分享口令后点「添加」即可上墙观看</div>';
+      board.innerHTML = '<div class="empty">还没有直播间<br>在上方粘贴直播链接或分享口令后点「添加」即可上墙观看</div>';
       return;
     }
     rooms.forEach((room, idx)=>{
       const card = document.createElement('div');
       card.className = 'card';
+      applyLayout(card, room);
 
       const head = document.createElement('div');
       head.className = 'card-head';
 
       const title = document.createElement('div');
       title.className = 'card-title';
-      title.textContent = (idx+1) + '. ' + titleOf(room.url);
+      title.textContent = (idx+1)+'. '+titleOf(room);
       title.title = room.url;
+
+      const noteBtn = document.createElement('button');
+      noteBtn.textContent = '✎'; noteBtn.title = '备注名';
+      noteBtn.onclick = (e)=>{ e.stopPropagation(); editNote(card, title, room); };
 
       const muteBtn = document.createElement('button');
       muteBtn.textContent = room.muted ? '🔇' : '🔊';
-      muteBtn.onclick = ()=>{ room.muted = !room.muted; persist(); render(); };
+      muteBtn.title = room.muted ? '取消静音' : '静音';
+      muteBtn.onclick = (e)=>{ e.stopPropagation(); room.muted=!room.muted; persist(); render(); };
 
       const reloadBtn = document.createElement('button');
-      reloadBtn.textContent = '↻';
-      reloadBtn.title = '刷新画面';
-      reloadBtn.onclick = ()=>{
-        const f = card.querySelector('iframe');
-        if(f) f.src = f.src;
-      };
+      reloadBtn.textContent = '↻'; reloadBtn.title='刷新画面';
+      reloadBtn.onclick = (e)=>{ e.stopPropagation(); const f=card.querySelector('iframe'); if(f) f.src=f.src; };
 
       const delBtn = document.createElement('button');
-      delBtn.className = 'del';
-      delBtn.textContent = '✕';
-      delBtn.title = '移除';
-      delBtn.onclick = ()=>{ rooms.splice(idx,1); persist(); render(); };
+      delBtn.className='del'; delBtn.textContent='✕'; delBtn.title='移除';
+      delBtn.onclick = (e)=>{ e.stopPropagation(); rooms.splice(idx,1); persist(); render(); };
 
-      head.append(title, muteBtn, reloadBtn, delBtn);
+      head.append(title, noteBtn, muteBtn, reloadBtn, delBtn);
 
       const body = document.createElement('div');
-      body.className = 'card-body';
+      body.className='card-body';
       const iframe = document.createElement('iframe');
       iframe.src = room.url;
-      iframe.allow = 'autoplay; fullscreen; encrypted-media';
+      iframe.allow='autoplay; fullscreen; encrypted-media';
       iframe.allowFullscreen = true;
-      iframe.referrerPolicy = 'no-referrer';
-      if(room.muted){ iframe.muted = true; }
+      iframe.referrerPolicy='no-referrer';
       body.appendChild(iframe);
 
-      card.append(head, body);
-      grid.appendChild(card);
+      const handle = document.createElement('div');
+      handle.className='resize-handle';
+
+      card.append(head, body, handle);
+      board.appendChild(card);
+
+      bindDrag(card, head, room);
+      bindResize(card, handle, room);
+    });
+  }
+
+  /* ---------- 备注编辑 ---------- */
+  function editNote(card, title, room){
+    const inputBox = document.createElement('input');
+    inputBox.className='note';
+    inputBox.value = room.note || '';
+    inputBox.placeholder='输入备注名';
+    title.replaceWith(inputBox);
+    inputBox.focus();
+    inputBox.select();
+    const commit = ()=>{
+      room.note = inputBox.value.trim();
+      persist(); render();
+    };
+    inputBox.addEventListener('keydown', e=>{ if(e.key==='Enter') commit(); if(e.key==='Escape') render(); });
+    inputBox.addEventListener('blur', commit);
+  }
+
+  /* ---------- 拖动移动 ---------- */
+  function bindDrag(card, handle, room){
+    handle.addEventListener('pointerdown', e=>{
+      if(e.target.closest('button')) return;
+      e.preventDefault();
+      const sx=e.clientX, sy=e.clientY, ox=room.x, oy=room.y;
+      const move=ev=>{
+        room.x=Math.max(0, ox+ev.clientX-sx);
+        room.y=Math.max(0, oy+ev.clientY-sy);
+        card.style.left=room.x+'px'; card.style.top=room.y+'px';
+      };
+      const up=()=>{
+        handle.removeEventListener('pointermove',move);
+        handle.removeEventListener('pointerup',up);
+        persist();
+      };
+      handle.setPointerCapture(e.pointerId);
+      handle.addEventListener('pointermove',move);
+      handle.addEventListener('pointerup',up);
+    });
+  }
+
+  /* ---------- 拖拽缩放 ---------- */
+  function bindResize(card, handle, room){
+    handle.addEventListener('pointerdown', e=>{
+      e.preventDefault(); e.stopPropagation();
+      const sx=e.clientX, sy=e.clientY, ow=room.w, oh=room.h||180;
+      const move=ev=>{
+        room.w=Math.max(160, ow+ev.clientX-sx);
+        room.h=Math.max(120, oh+ev.clientY-sy);
+        card.style.width=room.w+'px'; card.style.height=room.h+'px';
+      };
+      const up=()=>{
+        handle.removeEventListener('pointermove',move);
+        handle.removeEventListener('pointerup',up);
+        persist();
+      };
+      handle.setPointerCapture(e.pointerId);
+      handle.addEventListener('pointermove',move);
+      handle.addEventListener('pointerup',up);
     });
   }
 
   /* ---------- 操作 ---------- */
   function addRoom(){
-    const urls = [...new Set(extractUrls(input.value))].filter(isValidUrl);
-    if(urls.length === 0){
-      setMsg('未识别到有效链接，请粘贴直播间地址或整段抖音分享口令', true);
-      return;
-    }
-    let added = 0;
+    const urls=[...new Set(extractUrls(input.value))].filter(isValidUrl);
+    if(urls.length===0){ setMsg('未识别到有效链接，请粘贴直播间地址或整段抖音分享口令', true); return; }
+    let added=0;
     urls.forEach(u=>{
-      if(!rooms.some(r=>r.url === u)){ rooms.push({ url:u, muted:true }); added++; }
+      if(!rooms.some(r=>r.url===u)){ rooms.push({url:u, note:'', muted:true, x:0,y:0,w:0,h:0}); added++; }
     });
-    input.value = '';
-    setMsg(added ? `已添加 ${added} 个直播间` : '这些直播间已在列表中', false);
+    input.value='';
+    gridLayout();
+    setMsg(added?`已添加 ${added} 个直播间`:'这些直播间已在列表中', false);
     persist(); render();
   }
 
-  document.getElementById('addBtn').onclick = addRoom;
+  document.getElementById('addBtn').onclick=addRoom;
   input.addEventListener('keydown', e=>{ if(e.key==='Enter') addRoom(); });
 
   document.getElementById('seg').addEventListener('click', e=>{
-    const b = e.target.closest('button[data-cols]');
-    if(!b) return;
-    cols = Number(b.dataset.cols);
-    [...document.querySelectorAll('#seg button')].forEach(x=>x.classList.toggle('on', x===b));
-    render();
+    const b=e.target.closest('button[data-cols]'); if(!b) return;
+    cols=Number(b.dataset.cols);
+    [...document.querySelectorAll('#seg button')].forEach(x=>x.classList.toggle('on',x===b));
+    gridLayout(true); persist(); render();
   });
 
-  document.getElementById('muteAllBtn').onclick = function(){
-    const allMuted = rooms.every(r=>r.muted);
-    rooms.forEach(r=>r.muted = !allMuted);
-    this.textContent = allMuted ? '全部取消静音' : '全部静音';
+  document.getElementById('muteAllBtn').onclick=function(){
+    const allMuted=rooms.every(r=>r.muted);
+    rooms.forEach(r=>r.muted=!allMuted);
+    this.textContent=allMuted?'全部取消静音':'全部静音';
     persist(); render();
   };
 
-  document.getElementById('shareBtn').onclick = async function(){
-    persist();
-    const link = location.href;
-    try{ await navigator.clipboard.writeText(link); this.textContent='已复制'; }
-    catch(e){ prompt('复制此链接分享：', link); }
-    setTimeout(()=>{ this.textContent='复制分享链接'; }, 1500);
+  document.getElementById('resetBtn').onclick=function(){
+    gridLayout(true); persist(); render();
+    setMsg('布局已复位为网格平铺', false);
   };
 
-  /* ---------- 初始化：优先读链接清单，其次读本机缓存；过滤历史非法地址 ---------- */
+  document.getElementById('shareBtn').onclick=async function(){
+    persist();
+    const link=location.href;
+    try{ await navigator.clipboard.writeText(link); this.textContent='已复制'; }
+    catch(e){ prompt('复制此链接分享：', link); }
+    setTimeout(()=>{ this.textContent='复制分享链接'; },1500);
+  };
+
+  /* ---------- 初始化 ---------- */
   (function init(){
-    let saved = [];
-    const m = location.hash.match(/#r=(.+)/);
-    const fromHash = m ? decodeRooms(m[1]) : null;
-    if(Array.isArray(fromHash) && fromHash.length){
-      saved = fromHash;
-    }else{
-      try{ saved = JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]'); }catch(e){ saved = []; }
-    }
+    let saved=[];
+    const m=location.hash.match(/#r=(.+)/);
+    const fromHash=m?decodeRooms(m[1]):null;
+    if(Array.isArray(fromHash)&&fromHash.length){ saved=fromHash; }
+    else{ try{ saved=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]'); }catch(e){ saved=[]; } }
     if(Array.isArray(saved)){
-      rooms = saved
-        .filter(r=>r && r.url && isValidUrl(r.url))
-        .map(r=>({url:r.url, muted:r.muted!==false}));
+      rooms=saved.filter(r=>r&&r.url&&isValidUrl(r.url))
+        .map(r=>({url:r.url, note:r.note||'', muted:r.muted!==false, x:r.x||0, y:r.y||0, w:r.w||0, h:r.h||0}));
     }
+    gridLayout();
     render();
   })();
 })();
