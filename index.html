@@ -26,6 +26,7 @@
   .seg button{border:none;border-radius:0;padding:9px 12px}
   .seg button.on{background:var(--accent);color:#fff}
   .tip{width:100%;font-size:12px;color:var(--sub)}
+  #msg{width:100%;font-size:12px;color:var(--sub);min-height:16px}
   /* ===== 网格 ===== */
   .grid{display:grid;gap:12px;padding:16px}
   .grid.cols-2{grid-template-columns:repeat(2,1fr)}
@@ -48,7 +49,7 @@
 <div class="top">
   <h1>多直播间同看</h1>
   <div class="input-row">
-    <input id="urlInput" type="text" placeholder="粘贴抖音直播间链接，如 https://live.douyin.com/xxxx 或分享短链" />
+    <input id="urlInput" type="text" placeholder="粘贴抖音分享口令或链接（可一次多条），自动提取直播间地址" />
     <button class="primary" id="addBtn">添加</button>
   </div>
   <div class="seg" id="seg">
@@ -59,6 +60,7 @@
   <button id="muteAllBtn">全部静音</button>
   <button id="shareBtn">复制分享链接</button>
   <div class="tip">仅观看，不互动；列表自动保存在本机，分享链接会带上当前直播间清单。</div>
+  <div id="msg"></div>
 </div>
 
 <div class="grid cols-3" id="grid"></div>
@@ -68,16 +70,38 @@
   const STORAGE_KEY = 'multi_live_rooms_v1';
   const grid = document.getElementById('grid');
   const input = document.getElementById('urlInput');
+  const msg = document.getElementById('msg');
 
   let rooms = [];
   let cols = 3;
 
   /* ---------- 工具 ---------- */
-  function normalizeUrl(raw){
-    let u = (raw||'').trim();
-    if(!u) return '';
-    if(!/^https?:\/\//i.test(u)) u = 'https://' + u;
-    return u;
+  function setMsg(text, isErr){
+    msg.textContent = text;
+    msg.style.color = isErr ? 'var(--danger)' : 'var(--sub)';
+  }
+  function cleanTrailing(u){
+    return u.replace(/[，。、）】」"'！!？?；;：]+$/,'');
+  }
+  // 从整段分享口令/文本中提取所有候选直播间链接
+  function extractUrls(text){
+    const out = [];
+    const t = (text||'').trim();
+    if(!t) return out;
+    const reProto = /https?:\/\/[^\s，。、）】」"'！!？?；;：]+/gi;
+    let m;
+    while((m = reProto.exec(t))){ out.push(cleanTrailing(m[0])); }
+    const reBare = /(?:live|www|v)\.douyin\.com\/[^\s，。、）】」"'！!？?；;：]+/gi;
+    while((m = reBare.exec(t))){ out.push('https://' + cleanTrailing(m[0])); }
+    return out.filter(Boolean);
+  }
+  function isValidUrl(u){
+    try{
+      const a = new URL(u);
+      if(!a.hostname || !a.hostname.includes('.')) return false;
+      if(/[\s一-龥]/.test(a.hostname)) return false;
+      return true;
+    }catch(e){ return false; }
   }
   function titleOf(url){
     try{
@@ -104,7 +128,7 @@
     grid.className = 'grid cols-' + cols;
     grid.innerHTML = '';
     if(rooms.length === 0){
-      grid.innerHTML = '<div class="empty">还没有直播间<br>在上方粘贴直播链接后点「添加」即可上墙观看</div>';
+      grid.innerHTML = '<div class="empty">还没有直播间<br>在上方粘贴直播链接或分享口令后点「添加」即可上墙观看</div>';
       return;
     }
     rooms.forEach((room, idx)=>{
@@ -146,7 +170,6 @@
       iframe.allow = 'autoplay; fullscreen; encrypted-media';
       iframe.allowFullscreen = true;
       iframe.referrerPolicy = 'no-referrer';
-      // 默认为静音，避免多路声音叠加；需要声音可单独点开
       if(room.muted){ iframe.muted = true; }
       body.appendChild(iframe);
 
@@ -157,11 +180,17 @@
 
   /* ---------- 操作 ---------- */
   function addRoom(){
-    const url = normalizeUrl(input.value);
-    if(!url){ return; }
-    if(rooms.some(r=>r.url === url)){ input.value=''; return; }
-    rooms.push({ url, muted:true });
+    const urls = [...new Set(extractUrls(input.value))].filter(isValidUrl);
+    if(urls.length === 0){
+      setMsg('未识别到有效链接，请粘贴直播间地址或整段抖音分享口令', true);
+      return;
+    }
+    let added = 0;
+    urls.forEach(u=>{
+      if(!rooms.some(r=>r.url === u)){ rooms.push({ url:u, muted:true }); added++; }
+    });
     input.value = '';
+    setMsg(added ? `已添加 ${added} 个直播间` : '这些直播间已在列表中', false);
     persist(); render();
   }
 
@@ -191,17 +220,20 @@
     setTimeout(()=>{ this.textContent='复制分享链接'; }, 1500);
   };
 
-  /* ---------- 初始化：优先读链接清单，其次读本机缓存 ---------- */
+  /* ---------- 初始化：优先读链接清单，其次读本机缓存；过滤历史非法地址 ---------- */
   (function init(){
+    let saved = [];
     const m = location.hash.match(/#r=(.+)/);
     const fromHash = m ? decodeRooms(m[1]) : null;
     if(Array.isArray(fromHash) && fromHash.length){
-      rooms = fromHash.filter(r=>r && r.url).map(r=>({url:r.url, muted:r.muted!==false}));
+      saved = fromHash;
     }else{
-      try{
-        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');
-        if(Array.isArray(saved)) rooms = saved.filter(r=>r && r.url);
-      }catch(e){ rooms = []; }
+      try{ saved = JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]'); }catch(e){ saved = []; }
+    }
+    if(Array.isArray(saved)){
+      rooms = saved
+        .filter(r=>r && r.url && isValidUrl(r.url))
+        .map(r=>({url:r.url, muted:r.muted!==false}));
     }
     render();
   })();
