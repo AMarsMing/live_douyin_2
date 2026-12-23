@@ -22,6 +22,7 @@
   button:hover{border-color:var(--accent)}
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
   button.primary:hover{filter:brightness(1.1)}
+  button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
   .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
   .seg button{border:none;border-radius:0;padding:9px 12px}
   .seg button.on{background:var(--accent);color:#fff}
@@ -56,8 +57,10 @@
   </div>
   <button id="muteAllBtn">全部静音</button>
   <button id="resetBtn">复位布局</button>
+  <button id="reloadAllBtn">全部刷新</button>
+  <button id="autoReloadBtn">回前台重连：关</button>
   <button id="shareBtn">复制分享链接</button>
-  <div class="tip">拖动标题栏移动画面，拖右下角手柄调整大小；点标题可改备注名。仅观看不互动。跨域直播间只能切换静音，音量大小由对方播放器决定，网页无法穿透调节。</div>
+  <div class="tip">拖动标题栏移动画面，拖右下角手柄调整大小；点标题可改备注名。仅观看不互动。跨域直播间只能切换静音，音量大小由对方播放器决定，网页无法穿透调节。浏览器会限制后台播放、拦截自动播放，切出页面后直播可能挂起，回到前台可点「全部刷新」或开启「回前台重连」。</div>
   <div id="msg"></div>
 </div>
 
@@ -73,6 +76,7 @@
 
   let rooms = [];
   let cols = 3;
+  let autoReload = false;
 
   /* ---------- 工具 ---------- */
   function setMsg(text, isErr){
@@ -291,8 +295,34 @@
     setTimeout(()=>{ this.textContent='复制分享链接'; },1500);
   };
 
+  /* ---------- 刷新与回前台重连 ---------- */
+  function reloadAll(){
+    board.querySelectorAll('iframe').forEach(f=>{ f.src=f.src; });
+  }
+  document.getElementById('reloadAllBtn').onclick=function(){
+    reloadAll();
+    setMsg('已刷新全部画面', false);
+  };
+  const autoBtn=document.getElementById('autoReloadBtn');
+  function renderAutoBtn(){
+    autoBtn.textContent='回前台重连：'+(autoReload?'开':'关');
+    autoBtn.classList.toggle('on', autoReload);
+  }
+  autoBtn.onclick=function(){
+    autoReload=!autoReload;
+    localStorage.setItem('multi_live_autoreload', autoReload?'1':'0');
+    renderAutoBtn();
+  };
+  let hiddenAt=0;
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.hidden){ hiddenAt=Date.now(); return; }
+    if(autoReload && Date.now()-hiddenAt>3000){ setTimeout(reloadAll, 300); }
+  });
+
   /* ---------- 初始化 ---------- */
   (function init(){
+    autoReload = localStorage.getItem('multi_live_autoreload')==='1';
+    renderAutoBtn();
     let saved=[];
     const m=location.hash.match(/#r=(.+)/);
     const fromHash=m?decodeRooms(m[1]):null;
